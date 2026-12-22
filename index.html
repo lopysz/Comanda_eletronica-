@@ -25,8 +25,12 @@ footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:2px sol
 dialog{width:min(92vw,380px);border:0;border-radius:16px;padding:18px}dialog::backdrop{background:#0008}
 .op{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .qtd{display:flex;align-items:center;justify-content:center;gap:20px;font-size:22px;margin:12px 0}
+#cupom{display:none}
+@media print{@page{margin:0}body{background:#fff;color:#000}body>*{display:none!important}
+body>#cupom{display:block!important;padding:2mm;font:bold 13px monospace;max-width:72mm}
+.via{break-after:page;padding-bottom:8mm}.via h2{margin:0;font-size:22px}.via p{margin:6px 0}}
 </style>
-<header id="topo"></header><main><p id="msg" role="alert"></p><div id="tela"></div></main><dialog id="dlg"></dialog>
+<header id="topo"></header><main><p id="msg" role="alert"></p><div id="tela"></div></main><dialog id="dlg"></dialog><div id="cupom"></div>
 <script>
 let token=sessionStorage.token, perfil=sessionStorage.perfil, dados={comandas:{},produtos:[]}, aberta=null, modo='grade', carrinho=[], aba=0, sel;
 const $=id=>document.getElementById(id);
@@ -62,7 +66,7 @@ function tela(){
     +(modo==='ver'&&c?'<button onclick="ir(\'add\')" aria-label="Adicionar pedido">＋</button>':'')
     +(modo==='grade'?(perfil==='caixa'?'<button onclick="ir(\'prod\')">Novo item</button>':'')+'<button onclick="sair()">Sair</button>':'');
   if(modo==='grade'){
-    let h='<div class="grade">';
+    let h=(perfil==='caixa'?`<p><button onclick="ligar()">🖨️ Impressão automática: ${localStorage.imprimir?'ligada':'desligada'}</button></p>`:'')+'<div class="grade">';
     for(let n=1;n<=300;n++){const x=dados.comandas[n];h+=`<button class="${x?'on':''}" onclick="ir('ver',${n})" aria-label="Comanda ${n} ${x?'aberta':'fechada'}">${n}<small>${x?esc(x.cliente):''}</small></button>`}
     t.innerHTML=h+'</div>';
   }else if(modo==='prod'){
@@ -120,8 +124,32 @@ const remover=uid=>confirm('Remover este item?')&&acao('remover',{uid});
 const fechar=()=>confirm('Fechar comanda? Total '+rs(total(dados.comandas[aberta])))&&acao('fechar',{},'grade');
 const novo=()=>acao('novoProduto',{nome:$('pn').value,preco:+$('pp').value,cat:$('pc').value},'grade');
 let enviando=false;
-async function enviar(){const itens=carrinho;if(!itens.length){$('msg').textContent='Escolha algum item.';scrollTo(0,0);return}if(enviando)return;enviando=true;await acao('adicionar',{itens});enviando=false}
+async function enviar(){const itens=carrinho;if(!itens.length){$('msg').textContent='Escolha algum item.';scrollTo(0,0);return}if(enviando)return;enviando=true;await acao('adicionar',{itens});imprimirNovos();enviando=false}
+const itensAbertos=()=>Object.entries(dados.comandas).flatMap(([n,c])=>c.itens.map(i=>({...i,n,cliente:c.cliente})));
+const impressos=()=>new Set(JSON.parse(localStorage.impressos||'[]'));
+function imprimir(html){$('cupom').innerHTML=html;print()}
+function imprimirNovos(){
+  if(perfil!=='caixa'||!localStorage.imprimir)return;
+  const ja=impressos(), todos=itensAbertos(), novos=todos.filter(i=>!ja.has(i.uid));
+  localStorage.impressos=JSON.stringify(todos.map(i=>i.uid));
+  if(!novos.length)return;
+  imprimir([...new Set(novos.map(i=>i.n))].map(n=>{const l=novos.filter(i=>i.n===n);
+    return `<div class="via"><h2>COMANDA ${n}</h2><div>${esc(l[0].cliente)}</div><div>${new Date(l[0].hora).toLocaleString('pt-BR')} - ${l[0].por}</div><hr>${l.map(i=>`<p>${i.qtd}x ${esc(i.nome)}<br>${esc(i.obs)}</p>`).join('')}<hr></div>`}).join(''));
+}
+function ligar(){
+  if(localStorage.imprimir){delete localStorage.imprimir;tela();return}
+  localStorage.imprimir=1;localStorage.impressos=JSON.stringify(itensAbertos().map(i=>i.uid));tela();
+  imprimir('<div class="via"><h2>TESTE</h2><p>Impressora do caixa OK</p></div>');
+}
 // atualiza sozinho sem apagar o que está sendo digitado
-setInterval(async()=>{if(!token||(modo!=='grade'&&modo!=='ver')||document.activeElement.tagName==='INPUT')return;const antes=JSON.stringify(dados);if(await api({acao:'estado'},true)&&antes!==JSON.stringify(dados)&&document.activeElement.tagName!=='INPUT')tela()},4000);
+let ocupado=false;
+setInterval(async()=>{
+  const imp=perfil==='caixa'&&localStorage.imprimir;
+  const parado=()=>(modo==='grade'||modo==='ver')&&document.activeElement.tagName!=='INPUT';
+  if(!token||ocupado||(!imp&&!parado()))return;
+  ocupado=true;const antes=JSON.stringify(dados);
+  if(await api({acao:'estado'},true)){if(antes!==JSON.stringify(dados)&&parado())tela();imprimirNovos()}
+  ocupado=false;
+},4000);
 (async()=>{if(token)await api({acao:'estado'});tela()})();
 </script></html>
