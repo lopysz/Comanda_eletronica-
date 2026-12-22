@@ -1,0 +1,81 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grãos de Arroz | Comandas</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:#f3f5f2;color:#1d2a21}
+header{display:flex;gap:8px;align-items:center;padding:12px;background:#2b1d16;color:#fff;position:sticky;top:0}
+header b{flex:1}main{padding:12px;max-width:720px;margin:auto;padding-bottom:110px}
+button,input{font:inherit;padding:11px;border-radius:8px;border:1px solid #b9c2ba}
+button{background:#fff;color:#1d2a21;cursor:pointer}.p{background:#2b1d16;color:#fff}
+input{width:100%;margin:4px 0;background:#fff;color:#1d2a21}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px}
+.grade button{color:#fff;border:0;background:#b3261e;height:60px;overflow:hidden;font-weight:700}
+.grade .on{background:#1e7d3c}.grade small{display:block;font-weight:400;font-size:11px;white-space:nowrap}
+.linha{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid #d5dbd5}
+.linha span{flex:1}.linha small{display:block;color:#5d6b60}.linha input{width:64px}
+footer{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:2px solid #2b1d16;padding:14px;display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:700}
+#msg{color:#b3261e;font-weight:600}
+</style>
+<header id="topo"></header><main><p id="msg" role="alert"></p><div id="tela"></div></main>
+<script>
+let token=sessionStorage.token, perfil=sessionStorage.perfil, dados={comandas:{},produtos:[]}, aberta=null, modo='grade', carrinho={};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rs=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const total=c=>c.itens.reduce((s,i)=>s+Math.round(i.preco*100)*i.qtd,0)/100;
+
+async function api(body,silencioso){
+  try{
+    const r=await fetch('/api/sistema',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,...body})});
+    const j=await r.json();
+    if(r.status===401){sair();return}
+    if(!r.ok)throw Error(j.erro);
+    if(!silencioso)$('msg').textContent='';
+    if(j.comandas)dados=j;
+    return j;
+  }catch(e){$('msg').textContent=e instanceof SyntaxError||e instanceof TypeError?'Sem conexão com o servidor.':e.message}
+}
+function sair(){token='';sessionStorage.clear();aberta=null;modo='grade';tela()}
+function ir(m,n=aberta){modo=m;aberta=n;carrinho={};$('msg').textContent='';tela();scrollTo(0,0)}
+
+function tela(){
+  const t=$('tela'), topo=$('topo');
+  if(!token){
+    topo.innerHTML='<b>Grãos de Arroz</b>';
+    t.innerHTML='<h2>Entrar</h2><input id="u" placeholder="Usuário (garcom ou caixa)" autocapitalize="none"><input id="s" type="password" placeholder="Senha"><button class="p" onclick="entrar()">Entrar</button>';
+    return;
+  }
+  const c=dados.comandas[aberta];
+  if(modo==='add'&&!c)modo='ver';
+  topo.innerHTML=(modo==='grade'?'':modo==='add'?'<button onclick="ir(\'ver\')">Voltar</button>':modo==='ver'&&c?'<button onclick="ir(\'add\')" aria-label="Adicionar pedido">＋</button><button onclick="ir(\'grade\',null)">Voltar</button>':'<button onclick="ir(\'grade\',null)">Voltar</button>')
+    +'<b>'+(aberta?'Comanda '+aberta:perfil==='caixa'?'Caixa':'Garçom')+'</b>'
+    +(modo==='grade'?(perfil==='caixa'?'<button onclick="ir(\'prod\')">Novo item</button>':'')+'<button onclick="sair()">Sair</button>':'');
+  if(modo==='grade'){
+    let h='<div class="grade">';
+    for(let n=1;n<=300;n++){const x=dados.comandas[n];h+=`<button class="${x?'on':''}" onclick="ir('ver',${n})" aria-label="Comanda ${n} ${x?'aberta':'fechada'}">${n}<small>${x?esc(x.cliente):''}</small></button>`}
+    t.innerHTML=h+'</div>';
+  }else if(modo==='prod'){
+    t.innerHTML='<h2>Novo item do cardápio</h2><input id="pn" placeholder="Nome"><input id="pp" type="number" step="0.01" placeholder="Preço (R$)"><input id="pc" placeholder="Categoria (ex.: Comida)"><button class="p" onclick="novo()">Salvar item</button>';
+  }else if(modo==='ver'){
+    if(!c){t.innerHTML='<h2>Comanda fechada</h2>'+(perfil==='caixa'?'<input id="cli" placeholder="Nome do cliente"><button class="p" onclick="abrir()">Abrir comanda</button>':'<p>Peça ao caixa para abrir esta comanda.</p>');return}
+    t.innerHTML='<h2>'+esc(c.cliente)+'</h2>'+(c.itens.map(i=>`<div class="linha"><span>${i.qtd}x ${esc(i.nome)}<small>${esc(i.obs)} ${new Date(i.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</small></span>${rs(i.preco*i.qtd)}${perfil==='caixa'?`<button onclick="remover('${i.uid}')" aria-label="Remover">✕</button>`:''}</div>`).join('')||'<p>Nada consumido ainda. Toque em ＋ para lançar o pedido.</p>')
+      +(perfil==='caixa'?'<p><button onclick="fechar()">Fechar comanda</button></p>':'')+'<footer><span>Total</span><span>'+rs(total(c))+'</span></footer>';
+  }else{
+    let cat='';
+    t.innerHTML='<input placeholder="Buscar item" oninput="filtrar(this.value)">'+[...dados.produtos].sort((a,b)=>a.cat.localeCompare(b.cat)).map(p=>{const h=p.cat!==cat?`<h3>${esc(cat=p.cat)}</h3>`:'';return h+`<div class="item" data-n="${esc(p.nome.toLowerCase())}"><div class="linha"><span>${esc(p.nome)}<small>${rs(p.preco)}</small></span><input type="number" min="0" max="99" inputmode="numeric" placeholder="0" aria-label="Quantidade" oninput="marcar('${p.id}','qtd',this.value)"></div><input placeholder="Sabor ou observação" oninput="marcar('${p.id}','obs',this.value)"></div>`}).join('')+'<footer><button class="p" style="width:100%" onclick="enviar()">Lançar pedido</button></footer>';
+  }
+}
+function marcar(id,k,v){(carrinho[id]??={id})[k]=v}
+function filtrar(v){document.querySelectorAll('.item').forEach(e=>e.hidden=!e.dataset.n.includes(v.toLowerCase()))}
+async function entrar(){const j=await api({acao:'login',usuario:$('u').value.trim().toLowerCase(),senha:$('s').value});if(!j)return;token=sessionStorage.token=j.token;perfil=sessionStorage.perfil=j.perfil;await api({acao:'estado'});tela()}
+async function acao(a,extra,depois='ver'){if(await api({acao:a,n:aberta,...extra})){modo=depois;if(depois==='grade')aberta=null;carrinho={};tela()}}
+const abrir=()=>acao('abrir',{cliente:$('cli').value});
+const remover=uid=>confirm('Remover este item?')&&acao('remover',{uid});
+const fechar=()=>confirm('Fechar comanda? Total '+rs(total(dados.comandas[aberta])))&&acao('fechar',{},'grade');
+const novo=()=>acao('novoProduto',{nome:$('pn').value,preco:+$('pp').value,cat:$('pc').value},'grade');
+let enviando=false;
+async function enviar(){const itens=Object.values(carrinho).filter(i=>i.qtd>0);if(!itens.length){$('msg').textContent='Informe a quantidade de algum item.';scrollTo(0,0);return}if(enviando)return;enviando=true;await acao('adicionar',{itens});enviando=false}
+// atualiza sozinho sem apagar o que está sendo digitado
+setInterval(async()=>{if(!token||(modo!=='grade'&&modo!=='ver')||document.activeElement.tagName==='INPUT')return;const antes=JSON.stringify(dados);if(await api({acao:'estado'},true)&&antes!==JSON.stringify(dados)&&document.activeElement.tagName!=='INPUT')tela()},4000);
+(async()=>{if(token)await api({acao:'estado'});tela()})();
+</script></html>
