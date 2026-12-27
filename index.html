@@ -58,6 +58,9 @@ async function api(body,silencioso){
 }
 function menu(abre){$('mini').hidden=!abre;$('fab').textContent=abre?'✕':'＋'}
 function abrirNotas(){menu(false);$('texto').value=localStorage['notas_'+perfil]||'';$('notas').showModal()}
+const criar=()=>acao('salvarUsuario',{nome:$('nn').value,senha:$('ns').value,perfil:$('nt').value},'config');
+const apagar=nome=>confirm('Apagar o perfil '+nome+'?')&&acao('apagarUsuario',{nome},'config');
+async function senha(nome){const nova=prompt('Nova senha de '+nome);if(!nova)return;const j=await api({acao:'salvarUsuario',nome,senha:nova,trocar:true});if(!j)return;if(j.token){token=sessionStorage.token=j.token;await api({acao:'estado'})}tela();alert('Senha alterada.')}
 function sair(){token='';sessionStorage.clear();aberta=null;modo='grade';tela()}
 function ir(m,n=aberta){modo=m;aberta=n;carrinho=[];$('msg').textContent='';tela();scrollTo(0,0)}
 
@@ -72,10 +75,17 @@ function tela(){
   $('flutua').hidden=false;
   if(modo==='add'&&!c)modo='ver';
   topo.innerHTML=(modo==='grade'?'<span class="logo"></span>':`<button onclick="${modo==='add'?"ir('ver')":"ir('grade',null)"}">Voltar</button>`)
-    +'<b>'+(aberta?'Comanda '+aberta:perfil==='caixa'?'Caixa':'Garçom')+'</b>'
+    +'<b>'+(modo==='config'?'Ajustes':aberta?'Comanda '+aberta:perfil==='caixa'?'Caixa':'Garçom')+'</b>'
     +(modo==='ver'&&c?'<button onclick="ir(\'add\')" aria-label="Adicionar pedido">＋</button>':'')
-    +(modo==='grade'?(perfil==='caixa'?'<button onclick="ir(\'prod\')">Novo item</button>':'')+'<button onclick="sair()">Sair</button>':'');
-  if(modo==='grade'){
+    +'<button onclick="ir(\'config\',null)" aria-label="Configurações">⚙️</button>'
+    +(modo==='grade'?(perfil==='caixa'?'<button onclick="ir(\'prod\')">Novo item</button>':''):'');
+  if(modo==='config'){
+    const eu=dados.eu||{};
+    let h='<h2>'+esc(eu.nome||'')+'</h2><p>Perfil: '+(perfil==='caixa'?'Caixa':'Garçom')+(perfil==='caixa'?'':eu.remover?' (pode tirar pedidos)':'')+'</p>';
+    if(perfil==='caixa')h+='<h3>Perfis</h3>'+(dados.usuarios||[]).map(u=>`<div class="linha"><span>${esc(u.nome)}<small>${u.perfil==='caixa'?'Caixa':'Garçom'}</small></span>${u.perfil==='garcom'?`<label><input type="checkbox" style="width:auto" ${u.remover?'checked':''} onchange="acao('permissao',{nome:'${u.nome}',remover:this.checked},'config')"> Tirar pedidos</label>`:''}<button onclick="senha('${u.nome}')" aria-label="Trocar senha">🔑</button>${u.fixo||u.nome===eu.nome?'':`<button onclick="apagar('${u.nome}')" aria-label="Apagar">✕</button>`}</div>`).join('')
+      +'<h3>Criar perfil</h3><input id="nn" placeholder="Nome (sem espaços)" autocapitalize="none"><input id="ns" type="password" placeholder="Senha (mínimo 4)"><select id="nt" style="font:inherit;padding:11px;width:100%;margin:4px 0"><option value="garcom">Garçom</option><option value="caixa">Caixa</option></select><button class="p" onclick="criar()">Criar perfil</button>';
+    t.innerHTML=h+'<p><button onclick="sair()">Sair da conta</button></p>';
+  }else if(modo==='grade'){
     let h=(perfil==='caixa'?`<p><button onclick="ligar()">🖨️ Impressão automática: ${localStorage.imprimir?'ligada':'desligada'}</button></p>`:'')+'<div class="grade">';
     for(let n=1;n<=300;n++){const x=dados.comandas[n];h+=`<button class="${x?'on':''}" onclick="ir('ver',${n})" aria-label="Comanda ${n} ${x?'aberta':'fechada'}">${n}<small>${x?esc(x.cliente):''}</small></button>`}
     t.innerHTML=h+'</div>';
@@ -83,7 +93,7 @@ function tela(){
     t.innerHTML='<h2>Novo item do cardápio</h2><input id="pn" placeholder="Nome"><input id="pp" type="number" step="0.01" placeholder="Preço (R$)"><input id="pc" placeholder="Categoria (ex.: Comida)"><button class="p" onclick="novo()">Salvar item</button>';
   }else if(modo==='ver'){
     if(!c){t.innerHTML='<h2>Comanda fechada</h2>'+(perfil==='caixa'?'<input id="cli" placeholder="Nome do cliente"><button class="p" onclick="abrir()">Abrir comanda</button>':'<p>Peça ao caixa para abrir esta comanda.</p>');return}
-    t.innerHTML='<h2><span class="num">'+aberta+'</span>'+esc(c.cliente)+'</h2>'+(c.itens.map(i=>`<div class="linha"><span>${i.qtd}x ${esc(i.nome)}<small>${esc(i.obs)} ${new Date(i.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</small></span>${rs(i.preco*i.qtd)}${perfil==='caixa'?`<button onclick="remover('${i.uid}')" aria-label="Remover">✕</button>`:''}</div>`).join('')||'<p>Nada consumido ainda. Toque em ＋ para lançar o pedido.</p>')
+    t.innerHTML='<h2><span class="num">'+aberta+'</span>'+esc(c.cliente)+'</h2>'+(c.itens.map(i=>`<div class="linha"><span>${i.qtd}x ${esc(i.nome)}<small>${esc(i.obs)} ${new Date(i.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</small></span>${rs(i.preco*i.qtd)}${dados.eu?.remover?`<button onclick="remover('${i.uid}')" aria-label="Remover">✕</button>`:''}</div>`).join('')||'<p>Nada consumido ainda. Toque em ＋ para lançar o pedido.</p>')
       +(perfil==='caixa'?'<p><button onclick="fechar()">Fechar comanda</button></p>':'')+'<footer><span>Total</span><span>'+rs(total(c))+'</span></footer>';
   }else{
     cardapio();

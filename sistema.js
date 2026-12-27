@@ -3,7 +3,18 @@ const URL_DB = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL
 const KEY_DB = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 // Senhas de teste. Troque criando SENHA_GARCOM e SENHA_CAIXA na Vercel.
 const USERS = { garcom: process.env.SENHA_GARCOM || '1234', caixa: process.env.SENHA_CAIXA || '1234' };
-const sign = u => u + '.' + crypto.createHmac('sha256', KEY_DB + USERS[u]).update(u).digest('hex');
+const padrao = n => Object.hasOwn(USERS, n);
+async function usuario(nome) {
+  const u = JSON.parse((await db('HGET', 'usuarios', nome)) || 'null');
+  if (!u && !padrao(nome)) return null;
+  return { ...u, nome, perfil: padrao(nome) ? nome : u.perfil };
+}
+const hash = (senha, sal) => crypto.scryptSync(String(senha), sal, 32).toString('hex');
+const sign = u => u.nome + '.' + crypto.createHmac('sha256', KEY_DB + (u.hash || USERS[u.nome])).update(u.nome).digest('hex');
+async function usuarios() {
+  const h = await db('HKEYS', 'usuarios');
+  return Promise.all([...new Set([...Object.keys(USERS), ...h])].map(async n => { const u = await usuario(n); return { nome: n, perfil: u.perfil, remover: !!u.remover, fixo: padrao(n) }; }));
+}
 
 const CARDAPIO = `Bebidas|Refrigerante KS:7,Água tônica:7,H2O 500ml:9,Água com gás 500ml:5,Água mineral 500ml:4.5,Energético:15
 Sucos|Suco de polpa copo:14,Suco de polpa jarra P:26,Suco de polpa jarra G:38,Suco de laranja copo:16,Suco de laranja jarra P:28,Suco de laranja jarra G:40,Adicional com leite:2,Adicional 2ª fruta:3
@@ -28,14 +39,35 @@ module.exports = async (req, res) => {
     if (!URL_DB) erro('Banco não configurado: adicione o Upstash Redis no projeto da Vercel e faça um novo deploy.');
     const b = req.body || {};
     if (b.acao === 'login') {
-      if (!Object.hasOwn(USERS, b.usuario) || USERS[b.usuario] !== b.senha) erro('Usuário ou senha incorretos.');
-      return res.json({ token: sign(b.usuario), perfil: b.usuario });
+      const u = await usuario(String(b.usuario || ''));
+      if (!u || (u.hash ? hash(b.senha, u.sal) !== u.hash : USERS[u.nome] !== b.senha)) erro('Usuário ou senha incorretos.');
+      return res.json({ token: sign(u), perfil: u.perfil });
     }
-    const perfil = String(b.token || '').split('.')[0];
-    if (!Object.hasOwn(USERS, perfil) || sign(perfil) !== b.token) return res.status(401).json({ erro: 'Entre novamente.' });
+    const eu = await usuario(String(b.token || '').split('.')[0]);
+    if (!eu || sign(eu) !== b.token) return res.status(401).json({ erro: 'Entre novamente.' });
+    const perfil = eu.perfil;
     const soCaixa = () => perfil === 'caixa' || erro('Só o caixa pode fazer isso.');
 
-    if (b.acao === 'novoProduto') {
+    if (['salvarUsuario', 'permissao', 'apagarUsuario'].includes(b.acao)) {
+      soCaixa();
+      const nome = String(b.nome || '').trim().toLowerCase();
+      if (!/^[\p{L}\p{N}_-]{2,20}$/u.test(nome)) erro('Use um nome de 2 a 20 letras ou números, sem espaços.');
+      const u = await usuario(nome);
+      if (b.acao === 'apagarUsuario') {
+        if (padrao(nome) || nome === eu.nome) erro('Esse perfil não pode ser apagado.');
+        await db('HDEL', 'usuarios', nome);
+      } else if (b.acao === 'permissao') {
+        if (!u || u.perfil !== 'garcom') erro('Garçom não encontrado.');
+        await db('HSET', 'usuarios', nome, JSON.stringify({ ...u, remover: !!b.remover }));
+      } else {
+        const senha = String(b.senha || ''), sal = crypto.randomBytes(16).toString('hex');
+        if (senha.length < 4) erro('A senha precisa de pelo menos 4 caracteres.');
+        if (u && !b.trocar) erro('Já existe um perfil com esse nome.');
+        const tipo = u ? u.perfil : b.perfil === 'caixa' ? 'caixa' : 'garcom';
+        await db('HSET', 'usuarios', nome, JSON.stringify({ ...u, perfil: tipo, sal, hash: hash(senha, sal) }));
+        if (nome === eu.nome) return res.json({ token: sign(await usuario(nome)) });
+      }
+    } else if (b.acao === 'novoProduto') {
       soCaixa();
       const nome = String(b.nome || '').trim().slice(0, 60), preco = Math.round(b.preco * 100) / 100;
       if (!nome || !(preco > 0)) erro('Informe nome e preço.');
@@ -60,10 +92,10 @@ module.exports = async (req, res) => {
             const lista = await produtos();
             for (const it of b.itens || []) {
               const p = lista.find(x => x.id === it.id), qtd = Math.floor(it.qtd);
-              if (p && qtd > 0 && qtd < 100) c.itens.push({ uid: crypto.randomUUID(), nome: p.nome, preco: p.preco, qtd, obs: String(it.obs || '').slice(0, 80), por: perfil, hora: Date.now() });
+              if (p && qtd > 0 && qtd < 100) c.itens.push({ uid: crypto.randomUUID(), nome: p.nome, preco: p.preco, qtd, obs: String(it.obs || '').slice(0, 80), por: eu.nome, hora: Date.now() });
             }
           } else if (b.acao === 'remover') {
-            soCaixa(); c.itens = c.itens.filter(i => i.uid !== b.uid);
+            perfil === 'caixa' || eu.remover || erro('Você não tem permissão para tirar pedidos.'); c.itens = c.itens.filter(i => i.uid !== b.uid);
           } else if (b.acao === 'fechar') {
             soCaixa();
             await db('RPUSH', 'historico', JSON.stringify({ n, ...c, fechada: Date.now() }));
@@ -76,7 +108,7 @@ module.exports = async (req, res) => {
     }
     const h = await db('HGETALL', 'comandas'), comandas = {};
     for (let i = 0; i < h.length; i += 2) comandas[h[i]] = JSON.parse(h[i + 1]);
-    res.json({ comandas, produtos: await produtos() });
+    res.json({ comandas, produtos: await produtos(), eu: { nome: eu.nome, perfil, remover: perfil === 'caixa' || !!eu.remover }, usuarios: perfil === 'caixa' ? await usuarios() : [] });
   } catch (e) {
     res.status(e.user ? 400 : 500).json({ erro: e.user ? e.message : 'Falha no servidor. Tente de novo.' });
   }
