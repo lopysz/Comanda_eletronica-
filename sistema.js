@@ -77,7 +77,7 @@ module.exports = async (req, res) => {
       if (!Number.isInteger(n) || n < 1 || n > 300) erro('Comanda inválida.');
       // trava para garçom e caixa não sobrescreverem um ao outro
       const trava = 'trava:' + n;
-      if (!(await db('SET', trava, 1, 'NX', 'PX', 5000))) erro('Comanda em uso, tente de novo.');
+      if (!(await db('SET', trava, 1, 'NX', 'PX', b.acao === 'nfce' ? 60000 : 5000))) erro('Comanda em uso, tente de novo.');
       try {
         let c = JSON.parse((await db('HGET', 'comandas', n)) || 'null');
         if (b.acao === 'abrir') {
@@ -88,12 +88,24 @@ module.exports = async (req, res) => {
           c = { cliente, itens: [] };
         } else {
           if (!c) erro('Essa comanda está fechada.');
+          if (c.nfce && b.acao !== 'fechar') erro('A NFC-e desta comanda já foi emitida.');
           if (b.acao === 'adicionar') {
             const lista = await produtos();
             for (const it of b.itens || []) {
               const p = lista.find(x => x.id === it.id), qtd = Math.floor(it.qtd);
               if (p && qtd > 0 && qtd < 100) c.itens.push({ uid: crypto.randomUUID(), nome: p.nome, preco: p.preco, qtd, obs: String(it.obs || '').slice(0, 80), por: eu.nome, hora: Date.now() });
             }
+          } else if (b.acao === 'nfce') {
+            soCaixa();
+            if (!process.env.NFCE_URL) erro('Falta configurar NFCE_URL e NFCE_CHAVE na Vercel.');
+            if (!c.itens.length) erro('Comanda sem itens.');
+            if (!['01', '03', '04', '17'].includes(b.pagamento)) erro('Forma de pagamento inválida.');
+            if (!c.numero) { c.numero = await db('INCR', 'nfce_numero'); await db('HSET', 'comandas', n, JSON.stringify(c)); }
+            const r = await fetch(process.env.NFCE_URL, { method: 'POST', headers: { 'X-Chave': process.env.NFCE_CHAVE }, body: JSON.stringify({ numero: c.numero, pagamento: b.pagamento, itens: c.itens }) });
+            const j = await r.json();
+            if (!r.ok) erro(j.erro || 'A nota não foi autorizada.');
+            await db('HSET', 'nfce', j.chave, j.xml);
+            c.nfce = j.chave;
           } else if (b.acao === 'remover') {
             perfil === 'caixa' || eu.remover || erro('Você não tem permissão para tirar pedidos.'); c.itens = c.itens.filter(i => i.uid !== b.uid);
           } else if (b.acao === 'fechar') {

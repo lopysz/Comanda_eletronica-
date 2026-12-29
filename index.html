@@ -61,6 +61,7 @@ function abrirNotas(){menu(false);$('texto').value=localStorage['notas_'+perfil]
 const criar=()=>acao('salvarUsuario',{nome:$('nn').value,senha:$('ns').value,perfil:$('nt').value},'config');
 const apagar=nome=>confirm('Apagar o perfil '+nome+'?')&&acao('apagarUsuario',{nome},'config');
 async function senha(nome){const nova=prompt('Nova senha de '+nome);if(!nova)return;const j=await api({acao:'salvarUsuario',nome,senha:nova,trocar:true});if(!j)return;if(j.token){token=sessionStorage.token=j.token;await api({acao:'estado'})}tela();alert('Senha alterada.')}
+async function nota(){const p=$('pg').value;if(!confirm('Emitir NFC-e de teste?'))return;$('msg').textContent='Enviando à Sefaz...';await acao('nfce',{pagamento:p})}
 function sair(){token='';sessionStorage.clear();aberta=null;modo='grade';tela()}
 function ir(m,n=aberta){modo=m;aberta=n;carrinho=[];$('msg').textContent='';tela();scrollTo(0,0)}
 
@@ -94,7 +95,7 @@ function tela(){
   }else if(modo==='ver'){
     if(!c){t.innerHTML='<h2>Comanda fechada</h2>'+(perfil==='caixa'?'<input id="cli" placeholder="Nome do cliente"><button class="p" onclick="abrir()">Abrir comanda</button>':'<p>Peça ao caixa para abrir esta comanda.</p>');return}
     t.innerHTML='<h2><span class="num">'+aberta+'</span>'+esc(c.cliente)+'</h2>'+(c.itens.map(i=>`<div class="linha"><span>${i.qtd}x ${esc(i.nome)}<small>${esc(i.obs)} ${new Date(i.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</small></span>${rs(i.preco*i.qtd)}${dados.eu?.remover?`<button onclick="remover('${i.uid}')" aria-label="Remover">✕</button>`:''}</div>`).join('')||'<p>Nada consumido ainda. Toque em ＋ para lançar o pedido.</p>')
-      +(perfil==='caixa'?'<p><button onclick="fechar()">Fechar comanda</button></p>':'')+'<footer><span>Total</span><span>'+rs(total(c))+'</span></footer>';
+      +(perfil==='caixa'?(c.nfce?'<p>NFC-e de teste autorizada<br><small style="word-break:break-all">'+c.nfce+'</small></p>':'<p><select id="pg" style="font:inherit;padding:11px"><option value="01">Dinheiro</option><option value="17">PIX</option><option value="04">Débito</option><option value="03">Crédito</option></select> <button onclick="nota()">Emitir NFC-e (teste)</button></p>')+'<p><button onclick="fechar()">Fechar comanda</button></p>':'')+'<footer><span>Total</span><span>'+rs(total(c))+'</span></footer>';
   }else{
     cardapio();
   }
